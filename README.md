@@ -1,3 +1,58 @@
+<!-- This section belongs to the fork Dexmodzz/rustyfiles. The original README starts under "The original README". -->
+
+# rustyfiles minimal
+
+An **unofficial build** of [rustyfiles](https://github.com/gelenmedya/rustyfiles) with a lighter look, closer to Windows File Explorer. No feature was removed: most of the changes are different default settings, and whatever is hidden can be turned back on in Settings.
+
+**[Download the latest minimal build](https://github.com/Dexmodzz/rustyfiles/releases/latest)** (Windows, 64-bit x64)
+
+This fork is not published or supported by the original developer: please do not report problems with this build to them.
+
+## What is different here
+
+| Area | In this build | Where to change it back |
+|---|---|---|
+| **Look** | Thinner bars, fewer lines and borders, a flat address box | "Minimal look" |
+| **Sizes** | File Explorer's measures, compact rows and smaller text | Appearance settings |
+| **Windows instead of tabs** | Each folder opens in its own window. The tab bar is hidden while a window has one tab | "Windows instead of tabs" |
+| **Open and Save windows** | The side column stays open instead of opening and closing under the pointer | Open and Save window settings |
+| **Home** | No drives, recent files or tags. Large folder icons, in cards as wide as their names | Home settings, for the hidden sections |
+| **Sidebar** | No capacity bars under the drives and no tags. The Recycle Bin sits under Network | Sidebar settings |
+
+### Less of File Explorer
+
+These two options are on the Settings page about rustyfiles and Windows. They work while rustyfiles is running, also in the background.
+
+- **Move Explorer windows into rustyfiles** is an option of the original program. Here it also covers **This PC** and the **Recycle Bin**, not only folders. Control Panel stays in File Explorer.
+- **End the leftover Explorer process at once** is new, and off by default. After a window has been moved, Windows keeps an extra `explorer.exe` for about a minute; this ends it within a few seconds. The process that runs the taskbar and the desktop is never touched, and nothing is ended while a File Explorer window is open.
+
+When a program starts File Explorer by name, its window can still flash for a moment before rustyfiles takes over.
+
+## Install the minimal build
+
+1. Close the official rustyfiles if it is running, also from its icon near the clock.
+2. Download `rustyfiles-minimal-portable.zip` from the [latest release](https://github.com/Dexmodzz/rustyfiles/releases/latest) and extract it.
+3. Open `current\rustyfiles.exe`.
+
+Good to know:
+
+- The exe is not signed, so Windows may show a warning.
+- The portable copy keeps its settings in its own `data` folder and does not update itself: download the new release instead.
+- `rustyfiles.exe` on its own lacks the parts for other programs' Open and Save windows, so the zip is recommended.
+- There is no macOS, Linux or ARM64 download of this build.
+
+## Based on
+
+The official code of 30 December 2026 (commit [`6617242b`](https://github.com/gelenmedya/rustyfiles/commit/6617242b), version 1.3.6-beta.2 in development). It therefore contains work by the original developer that is not in a stable release yet. [See every change of this fork](https://github.com/gelenmedya/rustyfiles/compare/main...Dexmodzz:rustyfiles:main).
+
+rustyfiles is made by Özer Güzel ([gelenmedya](https://github.com/gelenmedya)) and released under the [MIT License](LICENSE). If you like it, please support the original project.
+
+---
+
+# The original README
+
+Everything below is the original project's own text. Its download buttons, figures and pictures are about the **official** version, not this build.
+
 <p align="center">
   <b>English</b> ·
   <a href="docs/readme/README.zh-CN.md">简体中文</a> ·
