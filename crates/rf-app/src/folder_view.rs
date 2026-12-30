@@ -13640,7 +13640,9 @@ impl FolderView {
             let sel = self.home_selected.as_ref()?;
             self.home_groups.iter().enumerate().find_map(|(gi, g)| g.items.iter().position(|(p, _)| p == sel).map(|i| (gi, i)))
         });
-        let shape: Vec<(usize, usize)> = self.home_groups.iter().map(|g| (g.cols, g.items.len())).collect();
+        let drawn: Vec<(usize, usize, &[usize])> = self.home_groups.iter().map(|g| (g.cols, g.items.len(), g.rows.as_slice())).collect();
+        let (shape, starts) = home_row_groups(&drawn);
+        let at = at.and_then(|(g, i)| starts.iter().rposition(|&(sg, s)| sg == g && s <= i).map(|n| (n, i - starts[n].1)));
         let rows = home_page_rows(f32::from(self.home_scroll.bounds().size.height), self.home_tile_h);
         // The engine mirrors the tiles, but keyboard actions still report physical directions.
         let step = match (gpui::layout_rtl(), step) {
@@ -13648,8 +13650,8 @@ impl FolderView {
             (true, HomeMove::Right) => HomeMove::Left,
             _ => step,
         };
-        if let Some(next) = home_jump(&shape, at, step, rows) {
-            self.home_select(next, cx);
+        if let Some((n, i)) = home_jump(&shape, at, step, rows) {
+            self.home_select((starts[n].0, starts[n].1 + i), cx);
         }
         true
     }
@@ -13905,21 +13907,42 @@ impl FolderView {
         let avail = f32::from(self.content_width) - 48.; // p_6 on both sides
         // the tiles a click selects, in the order they are drawn, for the arrow keys (issue 2072)
         let mut nav: Vec<HomeGroup> = Vec::new();
-        if shown("quick") {
-            nav.push(HomeGroup { cols: tile_cols(avail, 140., 220., 12.) as usize, items: pinned.iter().map(|f| (f.path.clone(), true)).collect(), names: pinned.iter().map(|f| crate::places::pin_title(f, &cx.global::<crate::settings::Settings>().pinned_names)).collect(), kind: 0 });
-        }
-        let mut pinned_grid = div().grid().grid_cols(tile_cols(avail, 140., 220., 12.)).gap_3();
         let labels = {
             let names = &cx.global::<crate::settings::Settings>().pinned_names;
             let named: Vec<(String, &std::path::Path)> = pinned.iter().map(|f| (crate::places::pin_title(f, names), f.path.as_path())).collect();
             crate::places::pin_labels(&named)
         };
-        // the room for a name in one of these cards: the page's padding (p_6), the gaps (gap_3), the card's padding (p_3) and border
-        // off. All but the border grow with the text size.
-        let pin_name_w = {
-            let (rem, cols) = (window.rem_size(), f32::from(tile_cols(avail, 140., 220., 12.)));
-            ((self.content_width - rem * 3. - rem * 0.75 * (cols - 1.)) / cols - rem * 1.5 - px(2.)).floor()
+        // Each card is as wide as its icon and name, on one line, not a share of the row: a short name in a wide card was mostly
+        // empty border. A very long name still wraps, at `pin_name_max`. All but the icon and border grow with the text size.
+        const PIN_ICON: f32 = 48.; // as in File Explorer's own Home
+        let rem = window.rem_size();
+        let pin_chrome = rem * 1.5 + px(PIN_ICON + 2.); // px_2 twice, gap_2, the border
+        let pin_avail = (self.content_width - rem * 3.).max(px(1.)); // p_6 on both sides
+        let pin_name_max = (rem * 16.).min(pin_avail - pin_chrome).max(rem * 2.);
+        let pin_name_w: Vec<Pixels> = {
+            let style = window.text_style();
+            labels
+                .iter()
+                .map(|label| {
+                    let text: SharedString = label.to_string().into();
+                    let run = style.to_run(text.len());
+                    // (a pixel to spare: a width rounded down would wrap the last letter)
+                    (window.text_system().shape_line(text, rems(0.875).to_pixels(rem), &[run], None).width.ceil() + px(1.)).min(pin_name_max)
+                })
+                .collect()
         };
+        let pin_gap = rem * 0.5;
+        let pin_rows = home_name_rows(&pin_name_w.iter().map(|&w| f32::from(w + pin_chrome)).collect::<Vec<_>>(), f32::from(pin_avail), f32::from(pin_gap));
+        if shown("quick") {
+            nav.push(HomeGroup {
+                cols: pin_rows.first().copied().unwrap_or(1),
+                items: pinned.iter().map(|f| (f.path.clone(), true)).collect(),
+                names: pinned.iter().map(|f| crate::places::pin_title(f, &cx.global::<crate::settings::Settings>().pinned_names)).collect(),
+                kind: 0,
+                rows: pin_rows.clone(),
+            });
+        }
+        let mut pin_cards: Vec<AnyElement> = Vec::new();
         for (i, f) in pinned.into_iter().enumerate() {
             let path = f.path.clone();
             let menu_path = f.path.clone();
@@ -13927,19 +13950,24 @@ impl FolderView {
             // icon (imageres.dll, shell32.dll) showed it there and a drawn glyph here (Discord, 2026-12-16: "Different icons in sidebar and quick access")
             let shell_icon = if windows_file_explorer_theme || sidebar_windows_icons {
                 self.images.update(cx, |images, cx| {
-                    images.shell_icon_ui(&path.to_string_lossy(), 28, cx)
+                    images.shell_icon_ui(&path.to_string_lossy(), PIN_ICON as u32, cx)
                 })
             } else {
                 self.images.update(cx, |images, cx| {
-                    images.custom_folder_icon_ui(&path, 28, cx)
+                    images.custom_folder_icon_ui(&path, PIN_ICON as u32, cx)
                 })
             };
             let mut names = crate::icon_theme::special_folder_names(&f.path).to_vec();
             names.extend_from_slice(crate::icon_theme::FOLDER_NAMES);
-            let picture = item_icon(cx, &f.path, &names, Category::Folder, "", true, 28.);
-            pinned_grid = pinned_grid.child(
+            let picture = item_icon(cx, &f.path, &names, Category::Folder, "", true, PIN_ICON);
+            pin_cards.push(
                 card(("pin", i).into())
-                    .child(home_icon(picture.or(shell_icon), f.icon, 28., (!windows_file_explorer_theme).then_some(p.accent)))
+                    .flex_row()
+                    .flex_none()
+                    .items_center()
+                    .px_2()
+                    .py_1p5()
+                    .child(home_icon(picture.or(shell_icon), f.icon, PIN_ICON, (!windows_file_explorer_theme).then_some(p.accent)))
                     // (a right-to-left name in lines of its own, as in the grid: GPUI's own wrapping put its end on the first line)
                     .child(if crate::rtl::has_rtl(&labels[i]) {
                         let style = window.text_style();
@@ -13949,10 +13977,10 @@ impl FolderView {
                             let run = style.to_run(text.len());
                             window.text_system().shape_line(text, size, &[run], None).width
                         };
-                        let lines = rtl_lines(&labels[i], pin_name_w, usize::MAX, &width);
-                        div().text_sm().children(lines.iter().map(|line| crate::rtl::at_start(div().whitespace_nowrap().overflow_hidden(), crate::rtl::display_text(line))))
+                        let lines = rtl_lines(&labels[i], pin_name_w[i], usize::MAX, &width);
+                        div().w(pin_name_w[i]).text_sm().children(lines.iter().map(|line| crate::rtl::at_start(div().whitespace_nowrap().overflow_hidden(), crate::rtl::display_text(line))))
                     } else {
-                        crate::rtl::at_start(div().text_sm(), labels[i].clone())
+                        crate::rtl::at_start(div().w(pin_name_w[i]).text_sm(), labels[i].clone())
                     })
                     .when(picked(0, i, &path), |d| d.bg(p.selection).border_color(p.accent).child(home_reveal_probe(home_probe_view.clone())))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| this.home_tile_click(path.clone(), ev, cx)))
@@ -13964,9 +13992,12 @@ impl FolderView {
                             cx.stop_propagation();
                             cx.emit(FolderEvent::SidebarMenu(menu_path.clone()));
                         }),
-                    ),
+                    )
+                    .into_any_element(),
             );
         }
+        let mut pin_cards = pin_cards.into_iter();
+        let pinned_grid = v_flex().gap_2().children(pin_rows.iter().map(|&n| div().flex().gap_2().children(pin_cards.by_ref().take(n).collect::<Vec<_>>())));
 
         // (the cards of each group: with the groups off they are all in the first)
         let split_drives = cx.global::<crate::settings::Settings>().home_split_drives;
@@ -14193,7 +14224,7 @@ impl FolderView {
                 }
                 if drives_list {
                     // one column, so the arrow keys go up and down the rows
-                    nav.push(HomeGroup { cols: 1, items: roots, names, kind: drive_kind(key) });
+                    nav.push(HomeGroup { cols: 1, items: roots, names, kind: drive_kind(key), rows: Vec::new() });
                     let head = |text: &'static str, w: f32, end: bool| h_flex().w(px(w)).flex_shrink_0().when(end, |d| d.justify_end()).whitespace_nowrap().child(text);
                     let header = h_flex()
                         .h(px(28.))
@@ -14214,7 +14245,7 @@ impl FolderView {
                     drive_sections.push(v_flex().gap_2().child(section(title)).child(v_flex().max_w(px(table_w)).gap_0p5().child(header).children(cards)).into_any_element());
                     continue;
                 }
-                nav.push(HomeGroup { cols: tile_cols(avail, 240., 340., 12.) as usize, items: roots, names, kind: drive_kind(key) });
+                nav.push(HomeGroup { cols: tile_cols(avail, 240., 340., 12.) as usize, items: roots, names, kind: drive_kind(key), rows: Vec::new() });
                 drive_sections.push(
                     v_flex().gap_4().child(section(title)).child(div().grid().grid_cols(tile_cols(avail, 240., 340., 12.)).gap_3().children(cards)).into_any_element(),
                 );
@@ -14265,7 +14296,7 @@ impl FolderView {
         let mut network_grid = div().grid().grid_cols(tile_cols(avail, 240., 340., 12.)).gap_3();
         let has_network = !network.is_empty() && shown("network");
         if has_network {
-            nav.push(HomeGroup { cols: tile_cols(avail, 240., 340., 12.) as usize, items: network.iter().map(|(_, t)| (t.clone(), true)).collect(), names: network.iter().map(|(n, _)| n.clone()).collect(), kind: 4 });
+            nav.push(HomeGroup { cols: tile_cols(avail, 240., 340., 12.) as usize, items: network.iter().map(|(_, t)| (t.clone(), true)).collect(), names: network.iter().map(|(n, _)| n.clone()).collect(), kind: 4, rows: Vec::new() });
         }
         for (i, (name, target)) in network.into_iter().enumerate() {
             let shown_target = target.to_string_lossy().into_owned();
@@ -14297,7 +14328,7 @@ impl FolderView {
         let recent_filtered_out = has_any_recent && recent.is_empty();
         let has_devices = has_devices && shown("devices");
         if has_recent {
-            nav.push(HomeGroup { cols: 1, items: recent.iter().map(|r| (r.target.clone(), r.is_dir)).collect(), names: recent.iter().map(|r| r.name.clone()).collect(), kind: 5 });
+            nav.push(HomeGroup { cols: 1, items: recent.iter().map(|r| (r.target.clone(), r.is_dir)).collect(), names: recent.iter().map(|r| r.name.clone()).collect(), kind: 5, rows: Vec::new() });
         }
         self.home_groups = nav;
         let mut recent_list = v_flex().gap_0p5().when(!crate::i18n::active().is_rtl(), |d| d.max_w(px(900.)));
@@ -14901,6 +14932,46 @@ struct HomeGroup {
     names: Vec<String>,
     /// Which section it is (0 Quick Access, 1 to 3 the drives, 4 network places, 5 Recent): the same folder can be in two sections.
     kind: u8,
+    /// How many tiles each row has, where the tiles are as wide as their names and the rows so differ; empty for equal columns.
+    rows: Vec<usize>,
+}
+
+/// How many tiles go on each row when each is as wide as its own name: as many as fit in `avail`, `gap` apart, at least one. Pure.
+fn home_name_rows(widths: &[f32], avail: f32, gap: f32) -> Vec<usize> {
+    let mut rows: Vec<usize> = Vec::new();
+    let mut used = 0.;
+    for &w in widths {
+        match rows.last_mut() {
+            Some(n) if used + gap + w <= avail => {
+                *n += 1;
+                used += gap + w;
+            }
+            _ => {
+                rows.push(1);
+                used = w;
+            }
+        }
+    }
+    rows
+}
+
+/// Home's groups as `home_jump` takes them (columns, tiles): a group whose rows differ in length becomes one group a row, so the arrow
+/// keys go by the rows as they are drawn. With each, the group and the first tile it stands for. Pure.
+fn home_row_groups(groups: &[(usize, usize, &[usize])]) -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
+    let (mut shape, mut starts) = (Vec::new(), Vec::new());
+    for (g, &(cols, len, rows)) in groups.iter().enumerate() {
+        if rows.is_empty() {
+            shape.push((cols, len));
+            starts.push((g, 0));
+        }
+        let mut start = 0;
+        for &n in rows {
+            shape.push((n, n));
+            starts.push((g, start));
+            start += n;
+        }
+    }
+    (shape, starts)
 }
 
 /// The `HomeGroup::kind` of a drive section, by its key.
@@ -15201,6 +15272,23 @@ mod tile_tests {
         assert_eq!(step(&g, Some((0, 1)), Up), Some((0, 1)), "the top row stays");
         assert_eq!(step(&[(3, 0), (1, 2)], None, Down), Some((1, 0)), "an empty group is passed over");
         assert_eq!(step(&[], None, Down), None, "Home without tiles");
+    }
+
+    /// Quick Access' cards are as wide as their names, so its rows differ in length and the arrow keys follow them.
+    #[test]
+    fn cards_as_wide_as_their_names_fill_rows_and_the_arrows_follow() {
+        use super::{HomeMove::*, home_jump as jump, home_name_rows, home_row_groups};
+        assert_eq!(home_name_rows(&[50., 60., 40., 90.], 170., 10.), [3, 1], "exactly full is still one row");
+        assert_eq!(home_name_rows(&[50., 60., 41., 90.], 170., 10.), [2, 2]);
+        assert_eq!(home_name_rows(&[500., 20.], 170., 10.), [1, 1], "a card wider than the page has a row to itself");
+        assert_eq!(home_name_rows(&[], 170., 10.), Vec::<usize>::new());
+        let (shape, starts) = home_row_groups(&[(3, 5, &[3, 2]), (2, 3, &[])]);
+        assert_eq!(shape, [(3, 3), (2, 2), (2, 3)]);
+        assert_eq!(starts, [(0, 0), (0, 3), (1, 0)]);
+        assert_eq!(jump(&shape, Some((0, 2)), Down, 1), Some((1, 1)), "the shorter row's last card");
+        assert_eq!(jump(&shape, Some((0, 2)), Right, 1), Some((1, 0)), "on to the next row");
+        assert_eq!(jump(&shape, Some((2, 1)), Up, 1), Some((1, 1)), "into the last row, not the first");
+        assert_eq!(home_row_groups(&[(1, 0, &[])]).0, [(1, 0)], "an empty group stays one, to be passed over");
     }
 
     /// Home, End, Page Up and Page Down on Home.
