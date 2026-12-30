@@ -4310,11 +4310,26 @@ impl Settings {
         }
     }
 
+    /// What a copy starts with that has no settings file yet: the defaults, and over them this build's own choices.
+    fn for_a_new_copy() -> Self {
+        let read = || -> Option<Settings> {
+            // (over the whole of the defaults: a field that is missing from a file can have another value than the default)
+            let mut all = toml::Table::try_from(Settings::default()).ok()?;
+            all.extend(toml::from_str::<toml::Table>(FIRST_INSTALL).ok()?);
+            all.try_into().ok()
+        };
+        read().unwrap_or_else(|| {
+            log::warn!("settings: the choices for a new copy cannot be read");
+            Settings::default()
+        })
+    }
+
     /// The settings file read and brought up to date, without the process-wide side effects (rf-app's `SettingsExt::load` adds them).
     pub fn load_raw() -> Self {
         let mut s = match Self::read_file(true) {
             FileRead::Read(s) => *s,
-            FileRead::Missing | FileRead::Bad => Settings::default(),
+            FileRead::Missing => Settings::for_a_new_copy(),
+            FileRead::Bad => Settings::default(),
         };
         // what the file held, as a save would write it: the base of every later save's "what did THIS process change" (merge.rs).
         // Taken before the migration, so a migrated value counts as this process's change and is written.
@@ -4353,7 +4368,7 @@ impl Settings {
     pub fn load_followed_with(want_file: bool) -> Option<(Self, toml::Table)> {
         let mut s = match Self::read_file(false) {
             FileRead::Read(s) => *s,
-            FileRead::Missing => Settings::default(),
+            FileRead::Missing => Settings::for_a_new_copy(),
             FileRead::Bad => return None,
         };
         // (a caller that drops the table, `load_readonly`, does not pay for building it)
@@ -4769,6 +4784,45 @@ pub fn flight_off_is_old_default(first_start_ms: i64) -> bool {
 
 /// What this process last knew the settings file to hold (see [`Settings::save`]); `None` before the first `load`.
 pub static BASELINE: crate::merge::BaselineCell = parking_lot::Mutex::new(None);
+
+const FIRST_INSTALL: &str = include_str!("first_install.toml");
+
+#[cfg(test)]
+mod first_install_tests {
+    use super::*;
+
+    /// Every line is a setting this version knows, with a value that is kept, and differs from the default (or it has no business here).
+    #[test]
+    fn a_new_copy_starts_with_every_choice_of_the_file() {
+        let chosen: toml::Table = toml::from_str(FIRST_INSTALL).unwrap();
+        let new = toml::Table::try_from(Settings::for_a_new_copy()).unwrap();
+        let default = toml::Table::try_from(Settings::default()).unwrap();
+        for (key, value) in &chosen {
+            assert_eq!(new.get(key), Some(value), "{key}");
+            assert_ne!(default.get(key), Some(value), "{key} is the default already");
+        }
+        for (key, value) in &default {
+            assert!(chosen.contains_key(key) || new.get(key) == Some(value), "{key} changed without being chosen");
+        }
+        let mut brought_up_to_date = Settings::for_a_new_copy();
+        brought_up_to_date.migrate();
+        let after = toml::Table::try_from(brought_up_to_date).unwrap();
+        for (key, value) in &chosen {
+            assert_eq!(after.get(key), Some(value), "{key} after the first start");
+        }
+    }
+
+    /// The file is published with the program: nothing of the PC it was made on may be in it.
+    #[test]
+    fn the_choices_for_a_new_copy_hold_no_path_and_no_record() {
+        let chosen: toml::Table = toml::from_str(FIRST_INSTALL).unwrap();
+        for (key, value) in &chosen {
+            let text = value.to_string();
+            assert!(!text.contains('\\') && !text.contains(":/") && !value.is_table(), "{key}");
+            assert!(!key.ends_with("_ms") && !["window", "window_display", "app_icon", "starts"].contains(&key.as_str()), "{key}");
+        }
+    }
+}
 
 /// Where data that can be rebuilt lives (remembered folder sizes): `%LOCALAPPDATA%\rustyfiles`,
 /// or `RUSTYFILES_CONFIG_DIR` when set, so test copies keep their data apart.

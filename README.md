@@ -24,21 +24,25 @@ This fork is not published or supported by the original developer: please do not
 These two options are on the Settings page about rustyfiles and Windows. They work while rustyfiles is running, also in the background.
 
 - **Move Explorer windows into rustyfiles** is an option of the original program. Here it also covers **This PC** and the **Recycle Bin**, not only folders. Control Panel stays in File Explorer.
-- **End the leftover Explorer process at once** is new, and off by default. After a window has been moved, Windows keeps an extra `explorer.exe` for about a minute; this ends it within a few seconds. The process that runs the taskbar and the desktop is never touched, and nothing is ended while a File Explorer window is open.
+- **End the leftover Explorer process at once** is new. It is on in a new copy of this build. After a window has been moved, Windows keeps an extra `explorer.exe` for about a minute; this ends it within a few seconds. The process that runs the taskbar and the desktop is never touched, and nothing is ended while a File Explorer window is open.
 
 When a program starts File Explorer by name, its window can still flash for a moment before rustyfiles takes over.
 
+### Ready-made settings
+
+A new copy starts with this build's own choices, among them: dark theme, compact window and menus, no toolbar row, preview closed, a narrow sidebar, Brave as the web search, no restored session, and folders that other programs open in File Explorer move to rustyfiles. They are used only when there is no settings file yet, so settings you already have are kept. The full list is in [`first_install.toml`](https://github.com/Dexmodzz/rustyfiles/blob/main/crates/rf-settings/src/first_install.toml).
+
 ## Install the minimal build
 
-1. Close the official rustyfiles if it is running, also from its icon near the clock.
-2. Download `rustyfiles-minimal-portable.zip` from the [latest release](https://github.com/Dexmodzz/rustyfiles/releases/latest) and extract it.
-3. Open `current\rustyfiles.exe`.
+**Installer:** download `rustyfiles-minimal-Setup.exe` and run it. It installs for the current user only. If the official rustyfiles is installed, this build takes its place and your settings are kept.
+
+**Portable:** close any running rustyfiles, also from its icon near the clock. Download `rustyfiles-minimal-portable.zip`, extract it and open `current\rustyfiles.exe`. If rustyfiles is already set up on that PC, the portable copy starts with those settings.
 
 Good to know:
 
-- The exe is not signed, so Windows may show a warning.
-- The portable copy keeps its settings in its own `data` folder and does not update itself: download the new release instead.
-- `rustyfiles.exe` on its own lacks the parts for other programs' Open and Save windows, so the zip is recommended.
+- The files are not signed, so Windows may show a warning.
+- Automatic updates are off in a new copy. The program's own update check looks at the **official** project, so installing an update from there replaces this build. If you install over the official version, your own settings are kept, so turn off automatic updates in Settings. Get new versions of this build from its releases page.
+- `rustyfiles.exe` on its own lacks the parts for other programs' Open and Save windows, so the installer or the zip is recommended.
 - There is no macOS, Linux or ARM64 download of this build.
 
 ## Based on

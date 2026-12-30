@@ -1,0 +1,47 @@
+# The settings a new copy of this build starts with, where they are not the defaults in lib.rs. Read only while there is no settings
+# file yet (`Settings::for_a_new_copy`): somebody's own settings are never changed by it, and "back to default" still means lib.rs.
+# Preferences only: no path, no window position, no record of what was opened or answered.
+
+# The official updater would put the official program in the place of this build.
+auto_update = false
+
+# (the minimal look is in the defaults already: moving an older file to it would only take `picker_size` away again)
+minimal_look_offered = true
+
+theme = "dark"
+accent_color = "#69797E"
+startup = "newtab"
+restore_session = false
+last_tab_close = "home"
+reuse_existing_tab = true
+show_toolbar = false
+commandbar_over_list = true
+compact_window = true
+compact_menus = true
+preview_open = false
+recent_arrivals = false
+bookmarks_live_drag = false
+web_search = "brave"
+quick_search_bookmarks = false
+quick_search_recent = false
+sidebar_width = 160.0
+sidebar_extra_compact = true
+sidebar_windows_icons = true
+sidebar_folded = ["tags"]
+picker_preview_open = false
+picker_size = [1075, 592]
+catch_explorer_windows = true
+end_spare_explorer = true
+dock_adaptive_tone = true
+dock_all_monitors = false
+dock_autohide_slide = false
+dock_backdrop_always = true
+dock_hypertask = true
+dock_icon_shadow = true
+dock_left_centre = true
+dock_lively = true
+dock_maximized_backdrop = "solid"
+dock_performance = true
+dock_pins_left = true
+dock_status_hidden = ["security"]
+dock_tray_compact = true
