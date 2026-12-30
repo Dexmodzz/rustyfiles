@@ -2178,6 +2178,8 @@ pub struct Settings {
     /// Explorer windows that other programs open are closed and their place opened here (issue 37). Off by default; a new install's
     /// first start turns it on with the default file manager (`installer::first_start_defaults`).
     pub catch_explorer_windows: bool,
+    /// The extra explorer.exe that Windows starts for such a window is ended a few seconds later. Off by default.
+    pub end_spare_explorer: bool,
     /// A theme folder's name in `<settings folder>\themes` (colours and icons, issues 93 and 94); empty: none.
     pub theme_folder: String,
     /// "Colour file names by type": a file's name takes the colour its extension has in the theme folder's `[[file_colors]]`
@@ -3503,6 +3505,7 @@ impl Default for Settings {
             recent_paused_exts: Vec::new(),
             tab_shows_path: false,
             catch_explorer_windows: false,
+            end_spare_explorer: false,
             theme_folder: String::new(),
             file_type_colors: false,
             theme_empty_folder_icon: false,

@@ -130,10 +130,10 @@ pub fn explorer_place(hwnd: isize) -> Option<crate::explorer_catch::Caught> {
 pub enum ExplorerPlace {
     /// Its view is not there yet (or the shell could not be asked): ask again a little later.
     NotReady,
-    /// A place that is no file-system folder (This PC, Control Panel, a library's root): not for rustyfiles.
+    /// A place that is no file-system folder and no page of ours (Control Panel, a library's root): not for rustyfiles.
     Elsewhere,
-    /// Windows Explorer's Home / Quick Access page.
-    Home,
+    /// A page of Explorer's that rustyfiles has too (Home, This PC, the Recycle Bin): the address that opens it here.
+    Page(&'static str),
     /// A file-system folder, and the item selected in it.
     Folder(crate::explorer_catch::Caught),
 }
@@ -167,17 +167,23 @@ pub fn explorer_place_now(hwnd: isize) -> ExplorerPlace {
         s
     });
     unsafe { CoTaskMemFree(Some(pidl as *const _)) };
-    if parsing.as_deref().is_some_and(is_explorer_home_parsing) {
-        ExplorerPlace::Home
-    } else {
-        ExplorerPlace::Elsewhere
+    match parsing.as_deref().and_then(page_of_ours) {
+        Some(page) => ExplorerPlace::Page(page),
+        None => ExplorerPlace::Elsewhere,
     }
 }
 
-fn is_explorer_home_parsing(s: &str) -> bool {
-    let s = s.trim().trim_end_matches('\\');
-    s.eq_ignore_ascii_case("::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}")
-        || s.eq_ignore_ascii_case("::{679f85cb-0220-4080-b29b-5540cc05aab6}")
+/// The address that opens a page of Explorer's in rustyfiles, by the shell's name of the page. Only the page itself: a phone under
+/// This PC (`::{20D04FE0-...}\\?\usb#...`) has a longer name and stays in Explorer.
+fn page_of_ours(parsing: &str) -> Option<&'static str> {
+    const PAGES: [(&str, &str); 4] = [
+        ("::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}", "::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}"),
+        ("::{679f85cb-0220-4080-b29b-5540cc05aab6}", "::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}"),
+        ("::{20d04fe0-3aea-1069-a2d8-08002b30309d}", "shell:MyComputerFolder"),
+        ("::{645ff040-5081-101b-9f08-00aa002f954e}", "shell:RecycleBinFolder"),
+    ];
+    let name = parsing.trim().trim_end_matches('\\');
+    PAGES.iter().find(|(shell, _)| name.eq_ignore_ascii_case(shell)).map(|(_, ours)| *ours)
 }
 
 /// The folder a new item goes to while the window `hwnd` is the one in front: the user's desktop, or what an Explorer window shows. None
@@ -250,6 +256,15 @@ fn first_selected(view: &windows::Win32::UI::Shell::IShellView) -> Option<PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_rustyfiles_has_too_are_known_and_a_phone_or_the_control_panel_is_not() {
+        assert_eq!(page_of_ours("::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"), Some("shell:MyComputerFolder"));
+        assert_eq!(page_of_ours("::{645FF040-5081-101B-9F08-00AA002F954E}"), Some("shell:RecycleBinFolder"));
+        assert_eq!(page_of_ours("::{679F85CB-0220-4080-B29B-5540CC05AAB6}"), page_of_ours("::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}"));
+        assert_eq!(page_of_ours(r"::{20D04FE0-3AEA-1069-A2D8-08002B30309D}\\\?\usb#phone"), None);
+        assert_eq!(page_of_ours("::{26EE0668-A00A-44D7-9371-BEB064C98683}"), None);
+    }
 
     #[test]
     fn classify_windows() {

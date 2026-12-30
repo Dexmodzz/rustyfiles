@@ -9934,7 +9934,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         p,
         L::ExternalLink,
         t!("Explorer pencereleri rustyfiles'a taşınsın"),
-        Some(t!("Bir program bir klasörü Explorer'da açınca pencere kapanır ve klasör burada açılır. Bu Bilgisayar ve Denetim Masası Explorer'da kalır.")),
+        Some(t!("Bir program bir klasörü, Bu Bilgisayar'ı ya da Geri Dönüşüm Kutusu'nu Explorer'da açınca pencere kapanır ve aynı yer burada açılır. Denetim Masası Explorer'da kalır.")),
         sw("catch-explorer", p, s.catch_explorer_windows, |s, v| s.catch_explorer_windows = v),
     );
     let catch_explorer = if s.run_in_background {
@@ -9946,6 +9946,15 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             .child(turn_on_line(p, "catch-explorer-background", 50., line, t!("Şimdi aç"), |_, cx| settings::update(cx, |s| s.run_in_background = true)))
             .into_any_element()
     };
+    let end_spare = card(
+        p,
+        L::CircleX,
+        t!("Boşta kalan Explorer işlemi hemen kapansın"),
+        Some(t!("Taşınan bir pencereden sonra Windows ek bir Explorer işlemini yaklaşık bir dakika açık tutar; bu işlem birkaç saniye içinde kapatılır. Görev çubuğunu ve masaüstünü çalıştıran işleme ve penceresi açık olana dokunulmaz.")),
+        sw("end-spare-explorer", p, s.end_spare_explorer, |s, v| s.end_spare_explorer = v),
+    );
+    // (only a window that was taken over leaves such a process)
+    let end_spare = if s.catch_explorer_windows { end_spare } else { inert_row(end_spare) };
     let can_go_away = rf_win::portable::can_go_away();
     let open_folders = card(
         p,
@@ -9975,7 +9984,7 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     } else {
         open_folders
     };
-    out.extend(vec![run_mode_card(p, s), open_folders, catch_explorer]);
+    out.extend(vec![run_mode_card(p, s), open_folders, catch_explorer, end_spare]);
     // (Explorer's own icon on the taskbar starts Explorer itself, which the switches above may not catch: issue 4618)
     #[cfg(windows)]
     out.push(crate::taskbar_pin::row(p, cx));

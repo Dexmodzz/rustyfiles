@@ -49,6 +49,7 @@ impl SettingsExt for Settings {
         rf_win::tray::set_icon_file(self.app_icon.as_deref());
         crate::background::sync_tray(self.run_in_background, self.hide_tray_icon);
         CATCH_EXPLORER_WINDOWS.store(self.catch_explorer_windows, Ordering::Relaxed);
+        rf_win::explorer_catch::set_end_spare(self.end_spare_explorer);
         crate::background::sync_explorer_catch(self.catch_explorer_windows);
         crate::cursor_blur::sync(self);
         crate::themes::set(&self.theme_folder);

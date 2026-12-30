@@ -6,21 +6,23 @@
 //! that decides the default is asked; the only thing rustyfiles can do is notice the window that appears.
 //!
 //! HOW. A WinEvent hook (out of context, no code in Explorer) reports every window shown; a top-level `CabinetWClass` window not
-//! seen before is looked at a moment later (its view has to be there), through the shell's list of its windows. A window whose
-//! folder is no file-system folder (This PC, Control Panel) is left alone, and so is every window shown while rustyfiles itself
-//! is opening Explorer ([`quiet_for`]).
+//! seen before is looked at a moment later (its view has to be there), through the shell's list of its windows. A window that shows
+//! neither a file-system folder nor a page rustyfiles has too (Control Panel) is left alone, and so is every window shown while
+//! rustyfiles itself is opening Explorer ([`quiet_for`]).
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, WPARAM};
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess};
 use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, EVENT_OBJECT_SHOW, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetMessageW, GetWindowLongPtrW, KillTimer, LWA_ALPHA, MSG, OBJID_WINDOW,
+    DispatchMessageW, EVENT_OBJECT_SHOW, EnumWindows, GA_ROOT, GWL_EXSTYLE, GetAncestor, GetMessageW, GetShellWindow, GetWindowLongPtrW,
+    GetWindowThreadProcessId, IsWindow, IsWindowVisible, KillTimer, LWA_ALPHA, MSG, OBJID_WINDOW,
     PostMessageW, SW_HIDE, SW_SHOW, SetLayeredWindowAttributes, SetTimer, SetWindowLongPtrW, ShowWindow, TranslateMessage, WINEVENT_OUTOFCONTEXT,
     WINEVENT_SKIPOWNPROCESS, WM_CLOSE, WM_TIMER, WS_EX_LAYERED,
 };
@@ -34,6 +36,7 @@ pub struct Caught {
 
 static ON: AtomicBool = AtomicBool::new(false);
 static STARTED: AtomicBool = AtomicBool::new(false);
+static END_SPARE: AtomicBool = AtomicBool::new(false);
 /// Until when (milliseconds since 1970) a new Explorer window is left alone: rustyfiles is opening one itself.
 static QUIET_UNTIL: AtomicU64 = AtomicU64::new(0);
 static HANDLER: Mutex<Option<Box<dyn Fn(Caught) + Send>>> = Mutex::new(None);
@@ -42,9 +45,14 @@ static HANDLER: Mutex<Option<Box<dyn Fn(Caught) + Send>>> = Mutex::new(None);
 const SETTLE: Duration = Duration::from_millis(600);
 /// How long a window that is not ready yet is tried again.
 const GIVE_UP: Duration = Duration::from_secs(4);
-/// How many consecutive `look_at_waiting` checks (every 200 ms after [`SETTLE`]) a window must stay on Home before it is taken over,
-/// so an Explorer window that briefly passes through Home on its way to a target folder is not closed before reaching that folder.
+/// How many consecutive `look_at_waiting` checks (every 200 ms after [`SETTLE`]) a window must stay on a page (Home, This PC, the
+/// Recycle Bin) before it is taken over, so an Explorer window that briefly passes through its start page on its way to a target
+/// folder is not closed before reaching that folder.
 const HOME_CONFIRM_LOOKS: u8 = 4;
+/// How long after a window was taken over the process Windows started for it is ended ([`set_end_spare`]).
+const SPARE_AFTER: Duration = Duration::from_secs(3);
+/// How long such a process is watched; Windows ends it itself after about a minute.
+const SPARE_GIVE_UP: Duration = Duration::from_secs(90);
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
@@ -79,6 +87,12 @@ fn quiet_now() -> bool {
     std::fs::read_to_string(quiet_log()).is_ok_and(|text| now < quiet_until_in(&text))
 }
 
+/// Whether the extra `explorer.exe` that Windows starts for a window taken over is ended a few seconds later, instead of staying for
+/// about a minute with nothing to do. Off by default.
+pub fn set_end_spare(on: bool) {
+    END_SPARE.store(on, Ordering::Relaxed);
+}
+
 /// Switches the taking over on or off. The first switch on starts the watching thread; `found` is called (on that thread) for
 /// every window taken over, after it was closed.
 pub fn set(on: bool, found: impl Fn(Caught) + Send + 'static) {
@@ -102,6 +116,106 @@ thread_local! {
     /// How each waiting window was put out of sight: its extended style before it was made see-through, or `None` when it had to
     /// be hidden.
     static VEILED: std::cell::RefCell<Vec<(isize, Option<isize>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The processes whose windows were taken over, and when that last happened.
+    static SPARE: std::cell::RefCell<Vec<(Spare, Instant)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A process that may be ended. The handle stays open while it is watched, so its number cannot pass to another program meanwhile.
+struct Spare {
+    pid: u32,
+    process: HANDLE,
+}
+
+impl Drop for Spare {
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.process) };
+    }
+}
+
+/// True for the `explorer.exe` that COM starts only to hold folder windows (`explorer.exe /factory,{...} -Embedding`): Windows' own
+/// file, never the one started plainly, which is the taskbar and the desktop.
+fn holds_only_windows(exe: &Path, windows_dir: &Path, command_line: &str) -> bool {
+    let line = command_line.to_ascii_lowercase();
+    exe.as_os_str().eq_ignore_ascii_case(windows_dir.join("explorer.exe")) && line.contains(" /factory,") && line.trim_end().ends_with(" -embedding")
+}
+
+/// Remembers the process of a window that is being taken over, if it is one that may be ended. Asked before the window closes.
+fn note_spare(hwnd: HWND) {
+    if !END_SPARE.load(Ordering::Relaxed) {
+        return;
+    }
+    let pid = process_of(hwnd);
+    if pid == 0 || owns_the_shell(pid) {
+        return;
+    }
+    SPARE.with(|s| {
+        let mut s = s.borrow_mut();
+        if let Some(known) = s.iter_mut().find(|(p, _)| p.pid == pid) {
+            known.1 = Instant::now();
+            return;
+        }
+        let Some(windows_dir) = std::env::var_os("SystemRoot").map(PathBuf::from) else { return };
+        let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, false, pid) }) else { return };
+        let spare = Spare { pid, process };
+        let named = crate::tasklist::process_exe_path(pid).zip(crate::dock::identity::command_line_of(pid));
+        if named.is_some_and(|(exe, line)| holds_only_windows(&exe, &windows_dir, &line)) {
+            s.push((spare, Instant::now()));
+        }
+    });
+}
+
+fn process_of(h: HWND) -> u32 {
+    let mut pid = 0u32;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid
+}
+
+/// True when the desktop belongs to the process, or when there is no desktop to tell by.
+fn owns_the_shell(pid: u32) -> bool {
+    let shell = process_of(unsafe { GetShellWindow() });
+    shell == 0 || shell == pid
+}
+
+/// True when the process may still be in use: a window of it is on the screen (a copy's progress), or any Explorer window is open, in
+/// whichever process. Control Panel keeps a second such process with no window of its own, where a folder can open too, and a new
+/// window is not visible for its first moments: so any Explorer window, seen or not, is reason enough to end nothing.
+fn may_be_in_use(pid: u32) -> bool {
+    struct Look {
+        pid: u32,
+        found: bool,
+    }
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> windows::core::BOOL {
+        let look = unsafe { &mut *(l.0 as *mut Look) };
+        look.found |= process_of(h) == look.pid && unsafe { IsWindowVisible(h) }.as_bool() || crate::look::target::class_of(h) == "CabinetWClass";
+        true.into()
+    }
+    let mut look = Look { pid, found: false };
+    // (a list that could not be read counts as "there is one")
+    let listed = unsafe { EnumWindows(Some(each), LPARAM(&mut look as *mut Look as isize)) };
+    listed.is_err() || look.found
+}
+
+/// Ends the processes left with nothing to do. Nothing is ended while a window is still being read or rustyfiles is opening
+/// Explorer: that window may be about to appear in the same process.
+fn end_spare() {
+    if SPARE.with(|s| s.borrow().is_empty()) {
+        return;
+    }
+    let on = END_SPARE.load(Ordering::Relaxed);
+    let busy = WAITING.with(|w| !w.borrow().is_empty()) || quiet_now();
+    SPARE.with(|s| {
+        s.borrow_mut().retain(|(spare, since)| {
+            if !on || since.elapsed() >= SPARE_GIVE_UP {
+                return false;
+            }
+            if busy || since.elapsed() < SPARE_AFTER || owns_the_shell(spare.pid) || may_be_in_use(spare.pid) {
+                return true;
+            }
+            let ended = unsafe { TerminateProcess(spare.process, 0) }.is_ok();
+            log::info!("explorer catch: the process left without windows was ended: {ended}");
+            false
+        });
+    });
 }
 
 unsafe extern "system" fn on_show(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_object: i32, id_child: i32, _: u32, _: u32) {
@@ -113,7 +227,13 @@ unsafe extern "system" fn on_show(_: HWINEVENTHOOK, _: u32, hwnd: HWND, id_objec
         return;
     }
     let key = hwnd.0 as isize;
-    if !SEEN.with(|s| s.borrow_mut().insert(key)) {
+    let new = SEEN.with(|s| {
+        let mut s = s.borrow_mut();
+        // (Windows gives the number of a closed window to a later one, which must not count as seen: this process runs for weeks)
+        s.retain(|k| *k == key || unsafe { IsWindow(Some(HWND(*k as *mut _))) }.as_bool());
+        s.insert(key)
+    });
+    if !new {
         return;
     }
     if quiet_now() {
@@ -182,6 +302,7 @@ fn run() {
     while unsafe { GetMessageW(&mut msg, None, 0, 0) }.as_bool() {
         if msg.message == WM_TIMER {
             look_at_waiting();
+            end_spare();
             continue;
         }
         unsafe {
@@ -213,6 +334,7 @@ fn look_at_waiting() {
         let done = match crate::look::target::explorer_place_now(key) {
             ExplorerPlace::Folder(c) => {
                 VEILED.with(|v| v.borrow_mut().retain(|(k, _)| *k != key));
+                note_spare(hwnd);
                 let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
                 log::info!("explorer catch: took over {:?}", c.folder);
                 if let Ok(h) = HANDLER.lock()
@@ -222,17 +344,18 @@ fn look_at_waiting() {
                 }
                 true
             }
-            // wait until the window stays on Home for several consecutive looks so windows passing through Home to a folder are not stolen
-            ExplorerPlace::Home => {
+            // wait until the window stays on the page for several consecutive looks so windows passing through it to a folder are not stolen
+            ExplorerPlace::Page(page) => {
                 let (next, confirmed) = confirm_home(home_hits);
                 if confirmed {
                     VEILED.with(|v| v.borrow_mut().retain(|(k, _)| *k != key));
+                    note_spare(hwnd);
                     let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
-                    log::info!("explorer catch: took over Home");
+                    log::info!("explorer catch: took over {page}");
                     if let Ok(h) = HANDLER.lock()
                         && let Some(f) = h.as_ref()
                     {
-                        f(Caught { folder: PathBuf::from("::{f874310e-b6b7-47dc-bc84-b9e6b38f5903}"), selected: None });
+                        f(Caught { folder: PathBuf::from(page), selected: None });
                     }
                     true
                 } else {
@@ -244,7 +367,7 @@ fn look_at_waiting() {
                     false
                 }
             }
-            // no file-system folder (This PC, Control Panel): left alone, and seen again at once
+            // no folder and no page of ours (Control Panel): left alone, and seen again at once
             ExplorerPlace::Elsewhere => {
                 give_back(key);
                 true
@@ -303,6 +426,19 @@ mod tests {
         assert_eq!(args_for(&c(r"C:\Downloads", None)), vec![std::ffi::OsString::from(r"C:\Downloads")]);
         // (a selection outside the folder, as a search's would be: the folder)
         assert_eq!(args_for(&c(r"C:\Downloads", Some(r"D:\x\a.zip"))), vec![std::ffi::OsString::from(r"C:\Downloads")]);
+    }
+
+    /// Only the process COM started for folder windows may be ended, never the taskbar's and the desktop's.
+    #[test]
+    fn only_the_process_that_holds_folder_windows_may_be_ended() {
+        let win = Path::new(r"C:\WINDOWS");
+        let exe = Path::new(r"C:\Windows\explorer.exe");
+        let factory = r"C:\WINDOWS\explorer.exe /factory,{75dff2b7-6936-4c06-a8bb-676a7b00b24b} -Embedding";
+        assert!(holds_only_windows(exe, win, factory));
+        for line in [r"C:\WINDOWS\Explorer.EXE", "", r"explorer.exe /select,C:\a -Embedding", r"explorer.exe /factory,{75dff2b7-6936-4c06-a8bb-676a7b00b24b}"] {
+            assert!(!holds_only_windows(exe, win, line), "{line}");
+        }
+        assert!(!holds_only_windows(Path::new(r"C:\Tools\explorer.exe"), win, factory), "another program of that name");
     }
 
     #[test]

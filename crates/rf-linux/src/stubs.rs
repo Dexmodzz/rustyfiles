@@ -682,6 +682,7 @@ pub mod explorer_catch {
     }
 
     pub fn set(_on: bool, _cb: impl Fn(Caught) + Send + 'static) {}
+    pub fn set_end_spare(_on: bool) {}
     pub fn quiet_for(_d: Duration) {}
     pub fn args_for(_c: &Caught) -> Vec<String> { Vec::new() }
 }
