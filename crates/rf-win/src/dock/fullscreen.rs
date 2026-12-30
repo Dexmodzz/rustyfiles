@@ -110,6 +110,12 @@ pub fn is_capture_exe(path: &str) -> bool {
     CAPTURE_EXES.iter().any(|e| e.eq_ignore_ascii_case(name))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// The window a test on this thread passes off as a screen-capture program's.
+    pub(crate) static TEST_CAPTURE: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+}
+
 /// Whether window `hwnd` belongs to a screen-capture program. The answer for the last window asked is kept (the dock asks every
 /// half second and the panels more often; the overlay is one window while it is up), so the program is looked up once per window.
 pub fn is_capture_window(hwnd: isize) -> bool {
@@ -119,6 +125,10 @@ pub fn is_capture_window(hwnd: isize) -> bool {
     static LAST: Mutex<Option<(isize, u32, bool)>> = Mutex::new(None);
     if hwnd == 0 {
         return false;
+    }
+    #[cfg(test)]
+    if TEST_CAPTURE.get() == hwnd {
+        return true;
     }
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut pid)) };
