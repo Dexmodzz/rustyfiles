@@ -641,7 +641,8 @@ impl Workspace {
                 }));
                 if place_of(target).is_some() {
                     let (m, t) = (me.clone(), target.clone());
-                    v.push(Item::action(t!("Yeni sekmede aç"), icon(L::Plus), move |w, cx| {
+                    let (label, picture) = crate::workspace::open_beside_row(cx);
+                    v.push(Item::action(label, icon(picture), move |w, cx| {
                         let _ = m.update(cx, |ws, cx| ws.open_bookmark(&t, Some(false), w, cx));
                     }));
                 }

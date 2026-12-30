@@ -622,7 +622,7 @@ impl FolderView {
         let has_files = !self.selected_is_single_dir() || items.len() > 1;
         let target_dir = if single_dir { items[0].clone() } else { dir.to_path_buf() };
         let prefs = cx.global::<crate::settings::Settings>();
-        let (mp, show_flatten, explorer_theme) = (prefs.menu.clone(), prefs.show_flatten, prefs.windows_file_explorer_theme);
+        let (mp, show_flatten, explorer_theme) = (prefs.menu_rows(), prefs.show_flatten, prefs.windows_file_explorer_theme);
         let mut v: Vec<Item> = Vec::new();
 
         // (Settings › "Plain icon beside Open" keeps the line icon in the Explorer look too, issue 6427; in the text's colour as the
@@ -3640,7 +3640,7 @@ impl FolderView {
     #[cfg(target_os = "linux")]
     fn network_place_rows(&self, uri: String, me: &WeakEntity<FolderView>, cx: &App) -> Vec<Item> {
         let mut rows = Vec::new();
-        let mp = cx.global::<crate::settings::Settings>().menu.clone();
+        let mp = cx.global::<crate::settings::Settings>().menu_rows();
         let open = |event: fn(Location) -> FolderEvent| {
             let uri = uri.clone();
             act(me, move |_, _, cx| cx.emit(FolderEvent::ConnectNetwork(uri.clone(), Some(event))))

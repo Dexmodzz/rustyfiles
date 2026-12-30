@@ -366,6 +366,9 @@ impl Palette {
             let base = system_accent().map_or(grey, |acc| mix_rgb(grey, acc.base(), share));
             p.window_bg = Hsla { a, ..hex(base) };
         }
+        if crate::settings::minimal_look() {
+            minimal_lines(&mut p);
+        }
         // the user's theme folder: its colours over these (issues 93 and 94)
         crate::themes::apply(&mut p);
         if crate::settings::theme_override() == crate::settings::ThemePref::Black {
@@ -439,6 +442,16 @@ fn solid_window_bg(p: &Palette, black_theme: bool) -> Hsla {
     } else {
         hex(0xF3F3F3)
     }
+}
+
+/// "Minimal look": the lines around and between surfaces step back; the surfaces, texts and fills stay as they are. Not on black,
+/// where the lines are all that tells one surface from the next.
+fn minimal_lines(p: &mut Palette) {
+    if p.black {
+        return;
+    }
+    p.border.a *= 0.7;
+    p.divider.a *= 0.6;
 }
 
 /// Whether the light Windows File Explorer look lets a backdrop material (Mica, Mica Alt, Acrylic) show through.
@@ -752,6 +765,12 @@ pub fn selection_pill_joined(p: &Palette, above: bool, below: bool) -> Div {
         .bg(p.accent)
 }
 
+/// The marker of a selected FILE: [`selection_pill_joined`], or nothing with "Minimal look", where the fill alone says it as in File
+/// Explorer's own list. The sidebar and the menus keep theirs, which Explorer has too.
+pub fn item_pill(p: &Palette, above: bool, below: bool) -> Option<Div> {
+    (!crate::settings::minimal_look()).then(|| selection_pill_joined(p, above, below))
+}
+
 /// How far the pill stays from the row's top and bottom: 8 px on a side with no selected neighbour, 1 px towards one (a 2 px cut).
 pub fn pill_insets(above: bool, below: bool) -> (f32, f32) {
     (if above { 1. } else { 8. }, if below { 1. } else { 8. })
@@ -788,6 +807,9 @@ pub fn titlebar_h() -> Pixels {
 
 /// The address bar's row (`explorer`: the Windows File Explorer look, which keeps its own).
 pub fn address_row_h(explorer: bool) -> f32 {
+    if crate::settings::minimal_look() {
+        return if crate::settings::compact_window() { 34. } else { 38. };
+    }
     if explorer {
         60.
     } else if crate::settings::compact_window() {
@@ -799,7 +821,7 @@ pub fn address_row_h(explorer: bool) -> f32 {
 
 /// The height of the command bar's buttons: 32, or 28 in a bar of 36 (Settings › "Command bar height").
 pub fn command_button_px() -> f32 {
-    if crate::settings::command_bar_height() == 36 { 28. } else { 32. }
+    if command_bar_h(false) <= 36. { 28. } else { 32. }
 }
 
 /// The command bar's row (`explorer`: as in [`address_row_h`]), unless Settings › "Command bar height" sets it. In the Explorer
@@ -808,6 +830,9 @@ pub fn command_bar_h(explorer: bool) -> f32 {
     // Settings › "Command bar height" (issue 693)
     if let h @ 1.. = crate::settings::command_bar_height() {
         return f32::from(h);
+    }
+    if crate::settings::minimal_look() {
+        return if crate::settings::compact_window() { 32. } else { 36. };
     }
     if explorer {
         48.

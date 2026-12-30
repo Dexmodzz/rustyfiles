@@ -77,6 +77,7 @@ impl SettingsExt for Settings {
         WINDOWS_PLACEHOLDER_ICONS.store(self.windows_placeholder_icons.as_u8(), Ordering::Relaxed);
         SOLID_CLEARTYPE.store(self.solid_cleartype, Ordering::Relaxed);
         EXPLORER_METRICS.store(self.windows_file_explorer_theme && self.explorer_metrics, Ordering::Relaxed);
+        MINIMAL_LOOK.store(self.minimal_look, Ordering::Relaxed);
         COMPACT_MENUS.store(self.compact_menus, Ordering::Relaxed);
         rf_settings::set_menu_close_submenu_on_leave(self.menu_close_submenu_on_leave);
         HEATMAP_DATE.store(u8::from(self.heatmap_date == HeatDate::Modified), Ordering::Relaxed);
@@ -330,6 +331,7 @@ pub(crate) fn window_theme_changed(old: &Settings, new: &Settings) -> bool {
     old.theme != new.theme || old.theme_folder != new.theme_folder || old.accent_color != new.accent_color
         || old.menu_material != new.menu_material || old.font != new.font || old.text_percent != new.text_percent
         || old.windows_file_explorer_theme != new.windows_file_explorer_theme || old.explorer_metrics != new.explorer_metrics
+        || old.minimal_look != new.minimal_look
 }
 
 /// Cached value of `Settings::catch_explorer_windows` so Dock click actions can check it without reading settings on the worker thread.
@@ -880,27 +882,31 @@ mod tests {
     /// Issue 4976: the devices got a switch of their own; an update shows them to nobody who had hidden them with the drives.
     #[test]
     fn devices_hidden_with_the_drives_stay_hidden_once() {
-        let mut s = Settings::parse_migrated("sidebar_hidden = [\"drives\", \"cloud\"]\n").unwrap();
+        // (files that have been through the minimal look's own step, which hides the tags)
+        let read = |text: &str| Settings::parse_migrated(&format!("minimal_look_offered = true\n{text}")).unwrap();
+        let mut s = read("sidebar_hidden = [\"drives\", \"cloud\"]\n");
         assert_eq!(s.sidebar_hidden, ["drives", "cloud", "devices"]);
         // shown again in Settings: they stay shown after a restart, with the drives still hidden
         s.sidebar_hidden.retain(|h| h != "devices");
         let back = Settings::parse_migrated(&toml::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.sidebar_hidden, ["drives", "cloud"]);
         // nothing is hidden where the drives were not, or twice
-        assert!(Settings::parse_migrated("").unwrap().sidebar_hidden.is_empty());
-        assert_eq!(Settings::parse_migrated("sidebar_hidden = [\"network\"]\n").unwrap().sidebar_hidden, ["network"]);
-        assert_eq!(Settings::parse_migrated("sidebar_hidden = [\"devices\", \"drives\"]\n").unwrap().sidebar_hidden, ["devices", "drives"]);
+        assert!(read("sidebar_hidden = []\n").sidebar_hidden.is_empty());
+        assert_eq!(read("sidebar_hidden = [\"network\"]\n").sidebar_hidden, ["network"]);
+        assert_eq!(read("sidebar_hidden = [\"devices\", \"drives\"]\n").sidebar_hidden, ["devices", "drives"]);
     }
 
     #[test]
     fn recycle_bin_placement_defaults_migrates_and_roundtrips() {
-        let old: Settings = Settings::parse_migrated("sidebar_hidden = [\"recycle\"]\n").unwrap();
-        assert_eq!(old.sidebar_recycle_place, SidebarRecyclePlace::Bottom);
+        let old: Settings = Settings::parse_migrated("minimal_look_offered = true\nsidebar_hidden = [\"recycle\"]\n").unwrap();
+        assert_eq!(old.sidebar_recycle_place, SidebarRecyclePlace::List);
         assert!(!old.sidebar_bin_in_list);
         assert_eq!(old.recycle_pin_position, None);
         let text = toml::to_string(&old).unwrap();
-        assert!(!text.contains("sidebar_recycle_place"));
         assert!(!text.contains("sidebar_bin_in_list"));
+        // the bottom, chosen, is written: it is not the default any more
+        let bottom = Settings { sidebar_recycle_place: SidebarRecyclePlace::Bottom, ..old.clone() };
+        assert_eq!(Settings::parse_migrated(&toml::to_string(&bottom).unwrap()).unwrap().sidebar_recycle_place, SidebarRecyclePlace::Bottom);
 
         // Older settings with the former boolean migrate cleanly into List.
         let migrated = Settings::parse_migrated("sidebar_bin_in_list = true\n").unwrap();
@@ -1156,8 +1162,26 @@ mod lenient_tests {
     }
 
     #[test]
-    fn windows_file_explorer_theme_defaults_off_and_round_trips() {
-        assert!(!Settings::default().windows_file_explorer_theme);
+    fn windows_instead_of_tabs_turns_the_menus_tab_rows_into_the_window_row() {
+        let mut s = Settings::default();
+        assert!(s.windows_not_tabs);
+        s.menu.open_in_new_tab = true;
+        s.menu.open_in_new_window = false;
+        let rows = s.menu_rows();
+        assert!(!rows.open_in_new_tab && !rows.open_in_background_tab && rows.open_in_new_window);
+        // both rows switched off in Settings stay off
+        s.menu.open_in_new_tab = false;
+        s.menu.open_in_background_tab = false;
+        assert!(!s.menu_rows().open_in_new_window);
+        // with tabs the rows are the ones chosen
+        s.windows_not_tabs = false;
+        s.menu.open_in_new_tab = true;
+        assert_eq!(s.menu_rows(), s.menu);
+    }
+
+    #[test]
+    fn windows_file_explorer_theme_defaults_on_and_round_trips() {
+        assert!(Settings::default().windows_file_explorer_theme);
         assert_eq!(Settings::default().sidebar_width, DEFAULT_SIDEBAR_WIDTH);
         assert_eq!(Settings::default().explorer_sidebar_width, None);
         assert_eq!(Settings::default().sidebar_width_for_explorer_look(), DEFAULT_EXPLORER_SIDEBAR_WIDTH);
@@ -1165,7 +1189,25 @@ mod lenient_tests {
             Settings { sidebar_width: 420., ..Default::default() }.sidebar_width_for_explorer_look(),
             420.
         );
-        assert!(!Settings::parse_lenient("theme = \"dark\"\n").unwrap().windows_file_explorer_theme, "older settings files omit the new option");
+        // a file from before the minimal look is moved to it once, and a later choice stays
+        let before = "windows_file_explorer_theme = false\npicker_sidebar_rail = true\n";
+        let mut old = Settings::parse_lenient(before).unwrap();
+        old.migrate();
+        assert!(old.windows_file_explorer_theme && old.minimal_look && !old.picker_sidebar_rail && old.minimal_look_offered);
+        assert!(old.explorer_metrics && old.compact_items && old.text_percent == 87);
+        // the emptier sidebar and Home come with it, each hidden section once
+        assert!(!old.sidebar_drive_bars && old.sidebar_recycle_place == crate::settings::SidebarRecyclePlace::List);
+        assert_eq!((old.sidebar_hidden.clone(), old.home_hidden.clone()), (vec!["tags".to_string()], vec!["drives".to_string(), "recent".into(), "tags".into()]));
+        // shown again in Settings, they stay shown
+        let shown = Settings { sidebar_drive_bars: true, sidebar_hidden: Vec::new(), home_hidden: Vec::new(), ..old.clone() };
+        let back = Settings::parse_migrated(&toml::to_string(&shown).unwrap()).unwrap();
+        assert!(back.sidebar_drive_bars && back.sidebar_hidden.is_empty() && back.home_hidden.is_empty());
+        // (a text size of 100 % chosen later is written, not taken for the default)
+        let full = Settings { text_percent: 100, ..old.clone() };
+        assert_eq!(Settings::parse_lenient(&toml::to_string_pretty(&full).unwrap()).unwrap().text_percent, 100);
+        let mut chosen = Settings::parse_lenient(&format!("{before}minimal_look = false\nminimal_look_offered = true\n")).unwrap();
+        chosen.migrate();
+        assert!(!chosen.windows_file_explorer_theme && !chosen.minimal_look && chosen.picker_sidebar_rail);
 
         let enabled = Settings { windows_file_explorer_theme: true, explorer_sidebar_width: Some(410.), ..Default::default() };
         let text = toml::to_string_pretty(&enabled).unwrap();

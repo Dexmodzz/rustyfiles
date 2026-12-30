@@ -3335,7 +3335,15 @@ fn general(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     // (about fifteen people: "disable tabs", "separate windows"); the rows were on General's startup page, Behaviour and Tabs, and the
     // window rows were drawn twice.
     part_at(v.len(), Sub::TabsOpening);
-    v.push(launch_window_card(p, s));
+    v.push(card(
+        p,
+        L::AppWindow,
+        t!("Sekmeler yerine pencereler"),
+        Some(t!("Yeni sekmede açılacak her şey kendi penceresinde açılır ve pencerede tek sekme varken sekme çubuğu gizlenir. Aç / Kaydet penceresi de açık klasörleri sekme olarak getirmez.")),
+        sw("windows-not-tabs", p, s.windows_not_tabs, |s, v| s.windows_not_tabs = v),
+    ));
+    let launch = launch_window_card(p, s);
+    v.push(if s.windows_not_tabs { inert_with_line(p, 50., t!("“Sekmeler yerine pencereler” açıkken her klasör kendi penceresinde açılır."), launch) } else { launch });
     v.push(reuse_window_card(p, s));
     v.push(card(
         p,
@@ -5371,6 +5379,13 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
         )),
         (ag(AppearanceGroup::Window), card(
             p,
+            L::Layers,
+            t!("Sade görünüm"),
+            Some(t!("Daha ince çubuklar, daha az çizgi ve kenarlık. Hiçbir düğme ya da komut kaldırılmaz.")),
+            sw("minimal-look", p, s.minimal_look, |s, v| s.minimal_look = v),
+        )),
+        (ag(AppearanceGroup::Window), card(
+            p,
             L::Ruler,
             t!("Dosya Gezgini'nin boyutları ve aralıkları"),
             Some(t!("Windows Dosya Gezgini görünümünde onun ölçüleri: listede ve kenar çubuğunda 12 piksel Segoe UI (açık temada siyah), Ayrıntılar satırları 28, kenar çubuğu satırları 32 piksel")),
@@ -6120,7 +6135,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 sub(
                     &pp,
                     t!("Geri Dönüşüm Kutusu'nun yeri"),
-                    Some(t!("En altta Ayarlar'ın üstünde, listede Etiketler'in altında (hyperdownload ile birlikte) ya da sabitlenmiş klasörlerin arasında")),
+                    Some(t!("En altta Ayarlar'ın üstünde, listede Ağ'ın altında ya da sabitlenmiş klasörlerin arasında")),
                     dropdown(
                         "sb-recycle-place",
                         &pp,

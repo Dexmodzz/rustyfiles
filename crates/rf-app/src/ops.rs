@@ -1960,7 +1960,7 @@ impl FolderView {
                 v.push(item(MENU_OPEN_LOCATION, t!("Dosya konumunu aç")));
             }
             if single_dir {
-                v.push(item(MENU_NEW_TAB, t!("Yeni sekmede aç")));
+                v.push(item(MENU_NEW_TAB, crate::workspace::open_beside_row(cx).0));
                 v.push(item(MENU_PIN, t!("Kenar çubuğuna sabitle")));
                 v.push(item(MENU_TERMINAL, crate::ctx_menu::terminal_labels().0));
                 v.push(item(MENU_TERMINAL_ADMIN, crate::ctx_menu::terminal_labels().1));

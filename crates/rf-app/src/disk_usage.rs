@@ -409,7 +409,8 @@ impl DiskUsageView {
         }
         if is_dir {
             let me = me.clone();
-            items.push(Item::action(t!("Yeni sekmede aç"), MenuIcon::Lucide(L::SquarePlus), move |_, cx| {
+            let (label, icon) = crate::workspace::open_beside_row(cx);
+            items.push(Item::action(label, MenuIcon::Lucide(icon), move |_, cx| {
                 let _ = me.update(cx, |v, cx| v.open_in_new_tab(id, cx));
             }));
         }

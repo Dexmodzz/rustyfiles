@@ -1338,8 +1338,9 @@ pub struct Settings {
     pub preview_open: bool,
     /// The preview pane of the Open/Save dialogs, kept apart from the main windows' (shown until it is closed once: issue 87).
     pub picker_preview_open: bool,
-    /// The Open/Save dialogs' sidebar starts as the strip of icons (it opens over the list while hovered); dragged wider in a dialog,
-    /// the next dialogs start with it open (issue 473: "keep the sidebar expanded while saving a file").
+    /// The Open/Save dialogs' sidebar starts as the strip of icons, which opens over the list while hovered. Off: it stands open and
+    /// still. Dragged narrow or wide in a dialog, the next dialogs start the same way (issue 473: "keep the sidebar expanded while
+    /// saving a file").
     pub picker_sidebar_rail: bool,
     /// The Open / Save window shows the main window's material even when it is HyperGlass or Acrylic (off: matte, so the program
     /// it opens over does not show through; a Discord request of 2026-11-30, "hyperglass theme" in the upload window).
@@ -1750,6 +1751,9 @@ pub struct Settings {
     /// A folder opened from outside (Win+E, the desktop, another program) gets a window of its own instead of a tab in the newest
     /// window (issue 77). Off by default.
     pub launch_in_new_window: bool,
+    /// Windows instead of tabs: whatever asks for a new tab opens a window, and the tab strip is hidden while a window has one tab
+    /// (a restored session can still bring several, and those must stay reachable).
+    pub windows_not_tabs: bool,
     /// Starting rustyfiles again with no folder to open (the Start menu, a shortcut, rustyfiles.exe) only brings the window that is
     /// already open to the front, restored if it was minimised, instead of adding a Home tab to it. A new window is made by New
     /// window (Ctrl+N, the menu, the tray). Off by default.
@@ -1815,6 +1819,11 @@ pub struct Settings {
     pub folder_animation_speed: u8,
     /// Extend the Windows File Explorer look to the navigation, toolbar, and file-list appearance.
     pub windows_file_explorer_theme: bool,
+    /// "Minimal look": lower bars, a flat address box, no lines between the toolbar's groups, fainter borders and no accent mark on
+    /// selected files. It takes away paint and room, never a button or a command.
+    pub minimal_look: bool,
+    /// Set once a file from before the minimal look has been moved to it (see `migrate`).
+    pub minimal_look_offered: bool,
     pub menu_material: MenuMaterial,
     /// "Compact window": the tab row, the address bar and the command bar are thinner and the content card has no margin or round
     /// corners at its right and bottom; icons and text keep their size (a Discord request, 2026-11-22: room on small laptop screens).
@@ -1956,7 +1965,7 @@ pub struct Settings {
     pub font: Option<String>,
     /// The text size of the file manager's windows, percent of the usual (87, 93, 100, 112 or 125). Issue 89: "For lower resolution screens,
     /// the current font size is too large". It sets the windows' base size, which the texts are measured in.
-    #[serde(skip_serializing_if = "is_hundred")]
+    // (always written: 100 is not the default since the minimal look, and a file that left it out would come back smaller)
     pub text_percent: u16,
     /// The season's decorations (the New Year's: snow on the Dock's islands, ice on the search fields), drawn only while the season an
     /// update turned on holds (`seasonal::SEASON`). Off by default (2026-12-13: a look that changes by itself should be asked for):
@@ -2307,9 +2316,8 @@ pub struct Settings {
     /// Legacy switch migrated into `sidebar_recycle_place = "list"` on load; kept so older files still read cleanly.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub sidebar_bin_in_list: bool,
-    /// Where the Recycle Bin sits in the sidebar: at the bottom above Settings, in the scrollable list under tags
-    /// (with HyperDownload), or among the pinned folders (PR 847).
-    #[serde(skip_serializing_if = "SidebarRecyclePlace::is_bottom")]
+    /// Where the Recycle Bin sits in the sidebar: at the bottom above Settings, in the scrollable list under Network
+    /// (the default), or among the pinned folders (PR 847).
     pub sidebar_recycle_place: SidebarRecyclePlace,
     /// Position among pinned folders when `sidebar_recycle_place == Pinned`; absent means the bottom, including after HyperDownload.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2322,7 +2330,7 @@ pub struct Settings {
     pub addons_in_start: bool,
     /// Each drive in the sidebar says how much of it is used, in numbers ("238 GB / 500 GB"), under its bar. Issue 167.
     pub sidebar_drive_space: bool,
-    /// Each drive in the sidebar has its capacity bar under its name (on; discussion 830 asked for a switch to hide them).
+    /// Each drive in the sidebar has its capacity bar under its name (off; discussion 830 asked for a switch to hide them).
     pub sidebar_drive_bars: bool,
     /// With the numbers on: they say the free space of the total ("120 GB boş / 500 GB", as Home's drive cards and File Explorer do)
     /// instead of the used one (off; discussion 1215).
@@ -3114,18 +3122,12 @@ pub enum FerryVisibility {
 #[serde(rename_all = "lowercase")]
 pub enum SidebarRecyclePlace {
     /// At the bottom of the sidebar, above Settings, staying put while the list scrolls.
-    #[default]
     Bottom,
-    /// In the scrollable sidebar list, under the tags (HyperDownload moves there with it unless pinned).
+    /// In the scrollable sidebar list, under the Network section (HyperDownload moves into the list with it unless pinned).
+    #[default]
     List,
     /// Among the pinned folders at the top of the sidebar, reorderable.
     Pinned,
-}
-
-impl SidebarRecyclePlace {
-    pub fn is_bottom(&self) -> bool {
-        matches!(self, Self::Bottom)
-    }
 }
 
 impl Default for Settings {
@@ -3140,7 +3142,7 @@ impl Default for Settings {
             show_hidden: false,
             preview_open: true,
             picker_preview_open: true,
-            picker_sidebar_rail: true,
+            picker_sidebar_rail: false,
             picker_see_through: false,
             picker_size: None,
             picker_place: None,
@@ -3158,7 +3160,7 @@ impl Default for Settings {
             sidebar_medium: false,
             sidebar_extra_compact: false,
             explorer_sidebar_width: None,
-            sidebar_hidden: Vec::new(),
+            sidebar_hidden: vec!["tags".into()],
             sidebar_devices_split: false,
             sidebar_folded: Vec::new(),
             drive_places: Vec::new(),
@@ -3170,7 +3172,7 @@ impl Default for Settings {
             projects_outside_pinned: None,
             projects_outside_groups: Vec::new(),
             drive_place_icons: Vec::new(),
-            home_hidden: Vec::new(),
+            home_hidden: vec!["drives".into(), "recent".into(), "tags".into()],
             home_split_drives: false,
             home_drives_list: false,
             recent_cleared_ms: 0,
@@ -3291,6 +3293,7 @@ impl Default for Settings {
             pages_in_new_tab: false,
             item_hover_details: true,
             launch_in_new_window: false,
+            windows_not_tabs: true,
             reuse_window_on_launch: false,
             sessions_in_this_window: false,
             dual_pane_new_tabs: false,
@@ -3316,10 +3319,12 @@ impl Default for Settings {
             folder_animations: FolderAnimPref::Off,
             folder_animations_on_tabs: true,
             folder_animation_speed: 100,
-            windows_file_explorer_theme: false,
+            windows_file_explorer_theme: true,
+            minimal_look: true,
+            minimal_look_offered: false,
             menu_material: MenuMaterial::default(),
             compact_window: false,
-            explorer_metrics: false,
+            explorer_metrics: true,
             compact_menus: false,
             menu_close_submenu_on_leave: false,
             commandbar_over_list: false,
@@ -3327,7 +3332,7 @@ impl Default for Settings {
             commandbar_on_home_explorer_look: true,
             picker_search_everywhere: false,
             command_bar_height: 0,
-            compact_items: false,
+            compact_items: true,
             alternating_rows: false,
             alternating_rows_fill: false,
             grid_lines: GridLines::Off,
@@ -3373,7 +3378,7 @@ impl Default for Settings {
             cursor_shake: false,
             cursor_shake_size: rf_win::cursor_blur::SHAKE_SIZE,
             font: None,
-            text_percent: 100,
+            text_percent: 87,
             seasonal_decor: false,
             seasonal_decor_no_dock: false,
             seasonal_desktop_snow: false,
@@ -3521,12 +3526,12 @@ impl Default for Settings {
             hyperdrive_enabled: false,
             hyperdrive_letters: Default::default(),
             sidebar_bin_in_list: false,
-            sidebar_recycle_place: SidebarRecyclePlace::Bottom,
+            sidebar_recycle_place: SidebarRecyclePlace::List,
             recycle_pin_position: None,
             addons_auto_update: false,
             addons_in_start: true,
             sidebar_drive_space: false,
-            sidebar_drive_bars: true,
+            sidebar_drive_bars: false,
             sidebar_drive_free: false,
             sidebar_eject_button: true,
             sidebar_network_drives_apart: false,
@@ -3928,6 +3933,13 @@ pub fn list_text_px(window: &Window) -> Pixels {
     if explorer_metrics() { px(12.) } else { px(f32::from(window.rem_size()) * 0.875) }
 }
 
+pub static MINIMAL_LOOK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Settings › "Minimal look": read by the palette and the bars' heights, where there is no `App` at hand.
+pub fn minimal_look() -> bool {
+    MINIMAL_LOOK.load(Ordering::Relaxed)
+}
+
 /// Settings › "Compact menus": read by the menus' measures, where there is no `App` at hand.
 pub fn compact_menus() -> bool {
     COMPACT_MENUS.load(Ordering::Relaxed)
@@ -4140,6 +4152,17 @@ pub const DEFAULT_SIDEBAR_WIDTH: f32 = 232.;
 pub const DEFAULT_EXPLORER_SIDEBAR_WIDTH: f32 = 366.;
 
 impl Settings {
+    /// The context menu's rows as chosen, with "Open in new window" in the place of the tab rows while windows are used instead of tabs.
+    pub fn menu_rows(&self) -> MenuPrefs {
+        let mut m = self.menu.clone();
+        if self.windows_not_tabs {
+            m.open_in_new_window |= m.open_in_new_tab || m.open_in_background_tab;
+            m.open_in_new_tab = false;
+            m.open_in_background_tab = false;
+        }
+        m
+    }
+
     /// What a hovered Dock icon does: `dock_magnify`, but in Performance mode a plate where it would grow. That mode turns the Dock's
     /// animations off, so the icons would jump between sizes, and its Settings text promises a Dock that does not move.
     pub fn dock_hover(&self) -> DockMagnify {
@@ -4348,6 +4371,38 @@ impl Settings {
                 self.background_notice_due = true;
             }
             self.background_offered = true;
+        }
+        // The minimal File Explorer look became the default. A file from before it carries the old defaults in full (the Explorer look
+        // off, the Open / Save window's sidebar a strip that opens and closes under the pointer), so it is moved once; what is changed
+        // in Settings after that stays.
+        if !self.minimal_look_offered {
+            self.windows_file_explorer_theme = true;
+            self.picker_sidebar_rail = false;
+            // (File Explorer's measures with its compact rows: with the old ones the text and the rows stood a size above Windows'
+            // own window beside it. The Open / Save window's size goes back to the default, which is smaller now)
+            self.explorer_metrics = true;
+            self.compact_items = true;
+            if self.text_percent == 100 {
+                self.text_percent = 87;
+            }
+            self.sidebar_text_percent = 0;
+            self.picker_size = None;
+            // (and the emptier sidebar and Home: no capacity bars, no drives or recents on Home, no tags, the Recycle Bin under Network; each has
+            // its switch in Settings)
+            self.sidebar_drive_bars = false;
+            let hide = |list: &mut Vec<String>, key: &str| {
+                if !list.iter().any(|h| h == key) {
+                    list.push(key.into());
+                }
+            };
+            hide(&mut self.sidebar_hidden, "tags");
+            hide(&mut self.home_hidden, "drives");
+            hide(&mut self.home_hidden, "recent");
+            hide(&mut self.home_hidden, "tags");
+            if self.sidebar_recycle_place == SidebarRecyclePlace::Bottom {
+                self.sidebar_recycle_place = SidebarRecyclePlace::List;
+            }
+            self.minimal_look_offered = true;
         }
         // The minimize flight became the default with the Dock on 2026-12-19 (the user's decision). Before, it was off by default, and a
         // file that says `false` mostly says nothing more than that: on an install from before then it is turned on, once. The cost,

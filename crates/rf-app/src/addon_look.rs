@@ -137,6 +137,7 @@ mod tests {
         let mut s = Settings::default();
         s.theme = ThemePref::Dark;
         s.backdrop = BackdropPref::Acrylic;
+        s.text_percent = 100;
         let v = describe(&s, &crate::theme::Palette::dark(), "Segoe UI Variable");
         assert_eq!(v["version"], VERSION);
         assert_eq!(v["theme"], "dark");

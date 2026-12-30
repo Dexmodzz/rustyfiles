@@ -216,16 +216,14 @@ fn windows_dialog_button(s: &PickSession, p: &Palette, cx: &mut Context<Workspac
     Some(
         div()
             .id("pick-windows-dialog")
-            .size(px(36.))
+            .size(px(footer_control_h()))
             .flex()
             .flex_shrink_0()
             .items_center()
             .justify_center()
             .rounded(theme::RADIUS_SM)
             .cursor_pointer()
-            .border_1()
-            .border_color(p.border)
-            .bg(p.card_bg)
+            .when(!crate::settings::minimal_look(), |d| d.border_1().border_color(p.border).bg(p.card_bg))
             .hover(|d| d.bg(p.hover))
             .child(Icon::new(L::AppWindow).size(icon::MD).text_color(p.text_secondary))
             .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
@@ -260,16 +258,14 @@ fn start_pin(ws: &Workspace, s: &PickSession, p: &Palette, cx: &mut Context<Work
     Some(
         div()
             .id("pick-start-pin")
-            .size(px(36.))
+            .size(px(footer_control_h()))
             .flex()
             .flex_shrink_0()
             .items_center()
             .justify_center()
             .rounded(theme::RADIUS_SM)
             .cursor_pointer()
-            .border_1()
-            .border_color(p.border)
-            .bg(p.card_bg)
+            .when(!crate::settings::minimal_look(), |d| d.border_1().border_color(p.border).bg(p.card_bg))
             .hover(|d| d.bg(p.hover))
             .child(Icon::new(L::Pin).size(icon::MD).text_color(if here { accent } else { icon_color }))
             .tooltip(move |_, cx| rf_ui::tooltip::text(&tip, cx))
@@ -313,7 +309,12 @@ fn ok_label(req: &Request) -> SharedString {
 fn picker_size(display: Option<DisplayId>, cx: &App) -> Size<Pixels> {
     let on = display.and_then(|id| cx.displays().into_iter().find(|d| d.id() == id)).or_else(|| cx.primary_display());
     let screen = on.map(|d| d.bounds().size).unwrap_or(size(px(1920.), px(1080.)));
-    picker_size_for(cx.global::<crate::settings::Settings>().picker_size, screen)
+    let s = cx.global::<crate::settings::Settings>();
+    if s.picker_size.is_none() && s.minimal_look {
+        // about the room Windows' own dialog takes, until the window is resized by hand
+        return picker_size_for(None, size(screen.width * 0.9, screen.height * 0.88));
+    }
+    picker_size_for(s.picker_size, screen)
 }
 
 /// The display the window `owner` is on (a display's id is its monitor's handle), when the toolkit lists it.
@@ -665,7 +666,8 @@ fn open_window(pipe: File, req: Request, start: Location, cx: &mut App) {
     // the folders open in rustyfiles' own windows come along as tabs (issue 226), after the one the dialog starts in, unless that is
     // switched off (issue 7446)
     let start_path = start.path().map(Path::to_path_buf);
-    let with_tabs = cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dialog_open_tabs);
+    // (nor while windows are used instead of tabs)
+    let with_tabs = cx.try_global::<crate::settings::Settings>().is_none_or(|s| s.dialog_open_tabs && !s.windows_not_tabs);
     let others: Vec<PathBuf> = if with_tabs { crate::workspace::open_folders(cx) } else { Vec::new() }
         .into_iter()
         .filter(|p| start_path.as_ref().is_none_or(|s| !s.as_os_str().eq_ignore_ascii_case(p.as_os_str())))
@@ -1440,6 +1442,11 @@ fn footer_fit(strip_w: f32) -> (f32, f32) {
 
 const FOOTER_BUTTON_W: f32 = 104.;
 
+/// The height of the bottom rows' controls: 28 with "Minimal look", as the address box is there.
+fn footer_control_h() -> f32 {
+    if crate::settings::minimal_look() { 28. } else { 36. }
+}
+
 /// The strip at the bottom of the window, `strip_w` wide.
 pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, strip_w: f32, window: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
     sync_name(ws, s, window, cx);
@@ -1464,7 +1471,7 @@ pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, strip
         let filters = s.req.filters.clone();
         let sel = s.filter_ix.get();
         // 36 px like the name field and the buttons beside it; as wide as its column, not over the button beside it (issue 4350)
-        div().w(px(240.)).flex_shrink(1.).min_w(px(64.)).child(crate::select_box::select_box_fill("pick-filter", p, current, 36., move |_| {
+        div().w(px(240.)).flex_shrink(1.).min_w(px(64.)).child(crate::select_box::select_box_fill("pick-filter", p, current, footer_control_h(), move |_| {
             filters
                 .iter()
                 .enumerate()
@@ -1484,7 +1491,7 @@ pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, strip
     let button = |id: &'static str, label: SharedString, primary: bool| {
         div()
             .id(id)
-            .h(px(36.))
+            .h(px(footer_control_h()))
             .min_w(px(button_w))
             .px_4()
             .when(tight, |d| d.px_2())
@@ -1508,7 +1515,7 @@ pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, strip
     let prefix = div().pl_1().pr_1().text_color(p.text_secondary).child(Icon::new(icon).size(px(15.)));
     let name_row = h_flex()
         .w_full()
-        .h(px(36.))
+        .h(px(footer_control_h()))
         .px_2()
         .items_center()
         .rounded(theme::RADIUS_SM)
@@ -1525,16 +1532,14 @@ pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, strip
         .children(suggestions(s, p));
     let quick_jump_btn = div()
         .id("pick-quick-jump")
-        .size(px(36.))
+        .size(px(footer_control_h()))
         .flex()
         .flex_shrink_0()
         .items_center()
         .justify_center()
         .rounded(theme::RADIUS_SM)
         .cursor_pointer()
-        .border_1()
-        .border_color(p.border)
-        .bg(p.card_bg)
+        .when(!crate::settings::minimal_look(), |d| d.border_1().border_color(p.border).bg(p.card_bg))
         .hover(|d| d.bg(p.hover))
         .child(Icon::new(L::FolderOpen).size(icon::MD).text_color(p.text_secondary))
         .tooltip(|_, cx| rf_ui::tooltip::label(t!("Quick jump (Ctrl+G)"), cx))
@@ -1567,8 +1572,7 @@ pub(crate) fn footer(ws: &mut Workspace, s: &Rc<PickSession>, p: &Palette, strip
         .w_full()
         .flex_shrink_0()
         .px_4()
-        .py_3()
-        .gap_2p5()
+        .map(|d| if crate::settings::minimal_look() { d.py_2().gap_2() } else { d.py_3().gap_2p5() })
         .border_t_1()
         .border_color(p.divider)
         // over glass this strip (name field, file type, buttons) has a wash of its own, as the window's layers are thin there

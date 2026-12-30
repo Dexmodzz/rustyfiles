@@ -3814,7 +3814,7 @@ impl FolderView {
                     .text_size(list_text)
                     .relative()
                     .when(hand_cursor(cx.global::<crate::settings::Settings>().single_click, is_dir), |d| d.cursor_pointer())
-                    .when(selected, |d| d.bg(theme::selected_item(&p, cx)).child(theme::selection_pill(&p)))
+                    .when(selected, |d| d.bg(theme::selected_item(&p, cx)).children(theme::item_pill(&p, false, false)))
                     // Settings → "Alternating row colors", as in Details
                     .when(!selected && alternating && vi % 2 == 1, |d| d.bg(p.stripe()))
                     .when(go_on && vi + 1 == self.visible.len(), |d| d.child(stripes_below(&p, vi % 2 == 1, 0.)))
@@ -11677,6 +11677,10 @@ impl FolderView {
         let w = name_own_width(self.name_live, s.name_column_fills, self.col_prefs(cx).name_width, s.windows_file_explorer_theme, f32::from(self.content_width))?;
         // A width saved in a wider pane is capped to this one, as the drag and the fit cap it.
         let most = f32::from(self.content_width) - 20. - self.gutter() - 60.;
+        // (with the minimal look a width nobody chose gives way, down to 150 px, before the last column is cut off: in the small
+        // Open / Save window the third of the list was more than the other columns left)
+        let chosen = self.name_live.is_some() || self.col_prefs(cx).name_width > 0;
+        let w = if s.minimal_look && !chosen { w.min((most + 60. - self.used_width(cx)).max(150.)) } else { w };
         Some(if self.content_width > px(0.) { w.min(most.max(120.)) } else { w })
     }
 
@@ -11695,7 +11699,7 @@ impl FolderView {
     fn details_rename_grow(&self, typed: &str, icon: f32, window: &Window, cx: &App) -> f32 {
         let s = cx.global::<crate::settings::Settings>();
         // the cell's padding, the icon and the gap after it, as the row sets them
-        let mut chrome = icon + if s.windows_file_explorer_theme { 22. + 8. + 6. } else { 16. + 8. };
+        let mut chrome = icon + if s.windows_file_explorer_theme { explorer_name_inset() + 8. + 6. } else { 16. + 8. };
         if s.show_checkboxes {
             chrome += 16. + 8.;
         }
@@ -12063,7 +12067,7 @@ impl FolderView {
             d
         };
         h_flex()
-            .h(px(if cx.global::<crate::settings::Settings>().windows_file_explorer_theme { 32. } else { 30. }))
+            .h(px(if crate::settings::minimal_look() { 26. } else if cx.global::<crate::settings::Settings>().windows_file_explorer_theme { 32. } else { 30. }))
             // (the scrollbar and the room kept for it are at the right whichever way the window reads, and a padding turns round with
             // the layout: the titles stood 20 px beside their columns right to left, issue 5608)
             .map(|d| match gpui::layout_rtl() {
@@ -12111,7 +12115,7 @@ impl FolderView {
             .child(
                 col("h-name", t!("Ad"), SortKey::Name, self.name_fixed(cx).map(px), false, cx)
                     .when(self.name_fixed(cx).is_none(), |d| d.min_w(px(180.)))
-                    .when(cx.global::<crate::settings::Settings>().windows_file_explorer_theme, |d| d.pl(px(38.)))
+                    .when(cx.global::<crate::settings::Settings>().windows_file_explorer_theme, |d| d.pl(px(16. + explorer_name_inset())))
                     .relative()
                     // (nothing to drag where the Name column takes what the others leave: only the line, issue 5977)
                     .child(if cx.global::<crate::settings::Settings>().name_column_fills {
@@ -12766,7 +12770,7 @@ impl FolderView {
                 .text_size(list_text)
                 .relative()
                 .when(!names_only && hand, |d| d.cursor_pointer())
-                .when(selected, |d| d.bg(theme::selected_item(&p, cx)).child(theme::selection_pill_joined(&p, sel_above, sel_below)))
+                .when(selected, |d| d.bg(theme::selected_item(&p, cx)).children(theme::item_pill(&p, sel_above, sel_below)))
                 // Settings → "Alternating row colors": by the visible index, which counts the rows as they are drawn (folded groups'
                 // rows are not in it), so the shading does not move when the list scrolls
                 // (any hovered row takes the stripe's hover: the plain hover was the stripe's own shade, a hovered plain row looked
@@ -12837,7 +12841,7 @@ impl FolderView {
                             Some(w) => d.w(px(w)).flex_shrink_0(),
                             None => d.flex_1().min_w(px(180.)),
                         })
-                        .when(cx.global::<crate::settings::Settings>().windows_file_explorer_theme, |d| d.pl(px(22.)).pr_2().gap_1p5())
+                        .when(cx.global::<crate::settings::Settings>().windows_file_explorer_theme, |d| d.pl(px(explorer_name_inset())).pr_2().gap_1p5())
                         .when(!cx.global::<crate::settings::Settings>().windows_file_explorer_theme, |d| d.px_2().gap_2())
                         .items_center()
                         .overflow_hidden()
@@ -13717,12 +13721,15 @@ impl FolderView {
 
         if !self.picking {
             items.push(Item::Separator);
-            items.push(
-                Item::action(t!("Yeni sekme"), MenuIcon::Lucide(L::Plus), move |window, cx| {
-                    window.dispatch_action(Box::new(crate::actions::NewTab), cx);
-                })
-                .hint("Ctrl+T"),
-            );
+            // (with windows used instead of tabs it would do what the row below does)
+            if !cx.global::<crate::settings::Settings>().windows_not_tabs {
+                items.push(
+                    Item::action(t!("Yeni sekme"), MenuIcon::Lucide(L::Plus), move |window, cx| {
+                        window.dispatch_action(Box::new(crate::actions::NewTab), cx);
+                    })
+                    .hint("Ctrl+T"),
+                );
+            }
             items.push(
                 Item::action(t!("Yeni pencere"), MenuIcon::Lucide(L::AppWindow), move |window, cx| {
                     window.dispatch_action(Box::new(crate::actions::NewWindow), cx);
@@ -16390,6 +16397,11 @@ fn folders_follow(spec: SortSpec, s: &crate::settings::Settings) -> SortSpec {
         order => order,
     };
     SortSpec { dirs_first, files_first, ..spec }
+}
+
+/// How far a Details row's icon stands in with the File Explorer look: close to the edge with "Minimal look".
+fn explorer_name_inset() -> f32 {
+    if crate::settings::minimal_look() { 8. } else { 22. }
 }
 
 /// The Name column's own width in Details, `None` where it takes whatever the other columns leave: during a drag the `live` one; with
